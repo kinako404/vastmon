@@ -178,6 +178,15 @@ func (s *Server) createJob(instanceID int64, profileID int, itemIDs []int, syncI
 		return nil, err
 	}
 	j.ID, _ = res.LastInsertId()
+	// 马上写全内容：只有占位的 '{}' 时面板重启，这个任务就丢了
+	b, err := json.Marshal(j)
+	if err == nil {
+		_, err = s.st.db.Exec(`UPDATE download_jobs SET data = ? WHERE id = ?`, string(b), j.ID)
+	}
+	if err != nil {
+		s.st.db.Exec(`DELETE FROM download_jobs WHERE id = ?`, j.ID)
+		return nil, err
+	}
 	s.dl.jobs[j.ID] = j
 	return j, nil
 }
