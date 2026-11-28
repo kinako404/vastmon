@@ -652,4 +652,6 @@ span.rw-star { cursor: help; }
 .wait-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 14px; margin-bottom: 12px;
   border: 1px solid var(--border); border-radius: 8px; }
 .wait-bar.on { border-color: var(--warn); }
+.wait-bar .field { margin: 0; }
+.wait-bar input[type=checkbox] { margin: 0; }
 .wait-bar.on .strong { color: var(--warn); }
