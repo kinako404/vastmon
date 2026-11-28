@@ -634,19 +634,21 @@ dialog.dialog.sc-dialog { width: min(1100px, 96vw); max-width: 96vw; }
 .rw-star:hover, .rw-star.on { opacity: 1; }
 span.rw-star { cursor: help; }
 .rw-pct { font-size: 11px; margin-left: 2px; font-variant-numeric: tabular-nums; }
-.rw-chart { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.rw-chart { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .rw-gap { margin-top: 10px; }
-.rw-strip { display: grid; grid-template-columns: repeat(288, 1fr); gap: 0; max-width: 760px; }
-.rw-strip .rw-c { height: 18px; border-radius: 0; }
-.rw-row { display: grid; grid-template-columns: 44px minmax(0, 640px) 44px; gap: 6px; align-items: center; }
-.rw-hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; }
-.rw-day, .rw-day-pct { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rw-strip { display: grid; grid-template-columns: repeat(288, 1fr); gap: 0; margin-left: 58px; margin-right: 58px; }
+.rw-strip .rw-c { height: 32px; border-radius: 0; }
+.rw-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; gap: 6px; align-items: center; }
+.rw-hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; }
+.rw-day, .rw-day-pct { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .rw-day-pct { text-align: right; }
-.rw-axis .rw-hours span { font-size: 10px; color: var(--muted); }
+.rw-axis .rw-hours span { font-size: 11px; color: var(--muted); }
+.rw-hours .rw-c { height: 24px; }
 .rw-c { display: inline-block; height: 14px; border-radius: 2px; font-style: normal;
   background: color-mix(in srgb, var(--accent) calc(12% + var(--r, 0) * 88%), transparent); }
 .rw-c.off { background: var(--muted); opacity: .35; }
 .rw-c.none { background: none; outline: 1px dashed var(--border); outline-offset: -1px; }
+.rw-strip .rw-c.none { outline: none; background: color-mix(in srgb, var(--border) 45%, transparent); }
 .rw-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .rw-legend .rw-c { width: 14px; }
 .wait-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 14px; margin-bottom: 12px;
