@@ -129,9 +129,9 @@ func Main(v string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go mon.Run(ctx)
-
 	app := newServer(st, mon, cl, newAuth(st), dataDir)
+	mon.checkFavs = app.runFavoriteCheck
+	go mon.Run(ctx)
 	go app.setupLoop(ctx)
 	app.downloadInit(ctx)
 	go app.downloadLoop(ctx)

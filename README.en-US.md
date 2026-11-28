@@ -24,7 +24,7 @@ vastmon polls the offers every two minutes, applies your filters, and ranks mach
 - Filter by model, GPU count, VRAM, CPU cores, RAM, disk, CUDA version, reliability, rental duration, open ports, up/down bandwidth, **up/down bandwidth price** and hourly price
 - Estimated daily / weekly / monthly cost, sortable by any column; per-machine price history
 - Save filter sets as presets and switch with one click
-- Favorites and a blacklist (mutually exclusive), highlighted green / red with your notes; favorites are re-checked for availability on every poll
+- Favorites and a blacklist (mutually exclusive), highlighted green / red with your notes; favorites are re-checked for availability on every poll, and the ones ticked 等卡 (wait) push a notification when they free up
 - Rent watch: click the blue star after a machine id to record every 5 minutes how many of its GPUs are rented, kept for 30 days, with rented rates over 24 hours / 7 days / 30 days and an hourly chart
 
 **Renting and managing instances**
@@ -63,6 +63,7 @@ vastmon polls the offers every two minutes, applies your filters, and ranks mach
 - Startup scripts finished or failed
 - Balance below a threshold, or not enough to last N hours at the current burn rate
 - Today's spend above a threshold
+- A favorite ticked 等卡 (wait) can be rented again
 
 ## Screenshots
 
@@ -244,6 +245,8 @@ vast containers have no systemd: run long-lived programs in the background as ab
 ### Browser notifications (浏览器通知)
 
 Open the panel at its HTTPS address, go to Settings → 浏览器通知 and click 在这个浏览器开启通知 (enable notifications in this browser). Each browser and device is enabled separately; after that notifications arrive even with the panel closed. Delivery goes through the browser vendor's push service: Chrome uses Google FCM (may be unreachable from mainland China), Edge uses Microsoft's and Firefox uses Mozilla's.
+
+Each machine on the 收藏 (favorites) page has a 等卡 (wait) checkbox. When ticked, every favorites check (each poll, 2 minutes by default) that finds the machine rentable after it was not pushes a notification (machine id, GPUs, price, bandwidth prices, your note) that opens the favorites page, where you can rent it. It fires only on the change from not rentable to rentable, so a machine that stays free is not repeated; once it is rented and frees up again it fires again. Several machines freeing up in one check share one notification. The favorites page warns when machines are waiting but no browser is set up to receive notifications.
 
 ## Security notes
 

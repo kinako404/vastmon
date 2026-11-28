@@ -2,21 +2,25 @@ package panel
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // 收藏的机器：开过机、觉得好用的机器记下来，监控每轮顺带查一次它们现在能不能租。
+// 勾了“等卡”的收藏，从租不了变成能租时推一条浏览器通知。
 
 const favoritesSchema = `
 CREATE TABLE IF NOT EXISTS favorites (
 	machine_id INTEGER PRIMARY KEY, num_gpus INTEGER, gpu_name TEXT, geo TEXT, cpu_name TEXT,
 	note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', created INTEGER,
 	checked_at INTEGER NOT NULL DEFAULT 0, last_avail_at INTEGER NOT NULL DEFAULT 0,
-	offer TEXT NOT NULL DEFAULT '', check_err TEXT NOT NULL DEFAULT ''
+	offer TEXT NOT NULL DEFAULT '', check_err TEXT NOT NULL DEFAULT '',
+	wait INTEGER NOT NULL DEFAULT 0
 );
 `
 
@@ -32,13 +36,14 @@ type Favorite struct {
 	CheckedAt   int64  `json:"checked_at"`
 	LastAvailAt int64  `json:"last_avail_at"`
 	CheckErr    string `json:"check_err"`
+	Wait        bool   `json:"wait"` // 等卡：空出来就推通知
 	// Offer 是最近一次检查时最便宜的可租报价；nil 表示当时租不了。
 	Offer *Offer `json:"offer"`
 }
 
 func (s *Store) Favorites() ([]Favorite, error) {
 	rs, err := s.db.Query(`SELECT machine_id, num_gpus, gpu_name, geo, cpu_name, note, source, created,
-		checked_at, last_avail_at, offer, check_err FROM favorites ORDER BY created DESC`)
+		checked_at, last_avail_at, offer, check_err, wait FROM favorites ORDER BY created DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +53,7 @@ func (s *Store) Favorites() ([]Favorite, error) {
 		var f Favorite
 		var offer string
 		if err := rs.Scan(&f.MachineID, &f.NumGPUs, &f.GPUName, &f.Geo, &f.CPUName, &f.Note, &f.Source, &f.Created,
-			&f.CheckedAt, &f.LastAvailAt, &offer, &f.CheckErr); err != nil {
+			&f.CheckedAt, &f.LastAvailAt, &offer, &f.CheckErr, &f.Wait); err != nil {
 			return nil, err
 		}
 		if offer != "" {
@@ -123,11 +128,18 @@ func (s *Store) FavoriteMarks() ([]FavoriteMark, error) {
 	return out, rs.Err()
 }
 
-// CheckFavorites 一次查完所有收藏机器眼下的报价，把结果写回表里。
-func CheckFavorites(st *Store, cl *Client, disk float64) error {
+// favCheckMu 让检查一次只跑一个：监控、收藏、“立即检查”可能同时触发，
+// 同时跑会都看到“之前租不了”，等卡通知就会重复。
+var favCheckMu sync.Mutex
+
+// CheckFavorites 一次查完所有收藏机器眼下的报价，把结果写回表里；
+// 返回勾了等卡、这次从租不了变成能租的收藏（Offer 是现在最便宜的报价）。
+func CheckFavorites(st *Store, cl *Client, disk float64) ([]Favorite, error) {
+	favCheckMu.Lock()
+	defer favCheckMu.Unlock()
 	favs, err := st.Favorites()
 	if err != nil || len(favs) == 0 {
-		return err
+		return nil, err
 	}
 	ids := make([]int64, len(favs))
 	for i, f := range favs {
@@ -147,7 +159,7 @@ func CheckFavorites(st *Store, cl *Client, disk float64) error {
 		if _, e := st.db.Exec(`UPDATE favorites SET checked_at = ?, check_err = ?`, now, err.Error()); e != nil {
 			log.Printf("记录收藏检查失败: %v", e)
 		}
-		return err
+		return nil, err
 	}
 	// 每台机器取最便宜的报价，优先和收藏时同样的卡数。
 	best := map[int64]Offer{}
@@ -165,14 +177,15 @@ func CheckFavorites(st *Store, cl *Client, disk float64) error {
 	}
 	tx, err := st.db.Begin()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
+	var freed []Favorite
 	for _, f := range favs {
 		o, ok := best[f.MachineID]
 		if !ok {
 			if _, err := tx.Exec(`UPDATE favorites SET checked_at = ?, offer = '', check_err = '' WHERE machine_id = ?`, now, f.MachineID); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
@@ -180,17 +193,60 @@ func CheckFavorites(st *Store, cl *Client, disk float64) error {
 		if raw == "" {
 			b, err := json.Marshal(o)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			raw = string(b)
 		}
 		if _, err := tx.Exec(`UPDATE favorites SET checked_at = ?, last_avail_at = ?, offer = ?, check_err = '',
 			gpu_name = ?, geo = ?, cpu_name = ? WHERE machine_id = ?`,
 			now, now, raw, o.GPUName, o.Geo, o.CPUName, f.MachineID); err != nil {
-			return err
+			return nil, err
+		}
+		if f.Wait && f.Offer == nil {
+			f.Offer = &o
+			freed = append(freed, f)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return freed, nil
+}
+
+func (s *Store) SetFavoriteWait(machineID int64, wait bool) (bool, error) {
+	res, err := s.db.Exec(`UPDATE favorites SET wait = ? WHERE machine_id = ?`, wait, machineID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// notifyFreed 给等到的卡推一条通知（同一轮空出好几台就合在一条里），点开到收藏页。
+func (s *Server) notifyFreed(freed []Favorite) {
+	if len(freed) == 0 {
+		return
+	}
+	lines := make([]string, len(freed))
+	for i, f := range freed {
+		o := f.Offer
+		lines[i] = fmt.Sprintf("机器 %d · %d× %s · $%.3f/h · 流量 ↓$%.1f ↑$%.1f /TB", f.MachineID, o.NumGPUs, o.GPUName, o.Dph, o.DownTB, o.UpTB)
+		if f.Note != "" {
+			lines[i] += "（" + f.Note + "）"
+		}
+	}
+	title := "等的卡空出来了"
+	if len(freed) > 1 {
+		title = fmt.Sprintf("等的卡空出来了 %d 台", len(freed))
+	}
+	s.notify("wait", title, strings.Join(lines, "\n"), "#/favorites")
+}
+
+// runFavoriteCheck 检查收藏并推等卡通知；监控每轮和收藏页的操作都走这里。
+func (s *Server) runFavoriteCheck() error {
+	freed, err := CheckFavorites(s.st, s.cl, s.mon.disk)
+	s.notifyFreed(freed)
+	return err
 }
 
 func (s *Server) favorites(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +277,7 @@ func (s *Server) addFavorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() {
-		if err := CheckFavorites(s.st, s.cl, s.mon.disk); err != nil {
+		if err := s.runFavoriteCheck(); err != nil {
 			log.Printf("检查收藏机器失败: %v", err)
 		}
 	}()
@@ -277,8 +333,31 @@ func (s *Server) favoriteNote(w http.ResponseWriter, r *http.Request) {
 	s.writeMarks(w)
 }
 
+func (s *Server) favoriteWait(w http.ResponseWriter, r *http.Request) {
+	id, ok := favoriteID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Wait bool `json:"wait"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	found, err := s.st.SetFavoriteWait(id, body.Wait)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "没有收藏这台机器")
+		return
+	}
+	s.writeMarks(w)
+}
+
 func (s *Server) checkFavorites(w http.ResponseWriter, r *http.Request) {
-	if err := CheckFavorites(s.st, s.cl, s.mon.disk); err != nil {
+	if err := s.runFavoriteCheck(); err != nil {
 		writeError(w, http.StatusBadGateway, "VAST", "检查失败："+err.Error())
 		return
 	}

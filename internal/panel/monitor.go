@@ -12,6 +12,8 @@ type Monitor struct {
 	disk     float64
 	interval time.Duration
 	trigger  chan struct{}
+	// checkFavs 检查收藏机器（并推等卡通知），由面板设置。
+	checkFavs func() error
 }
 
 const catalogTTL = 6 * time.Hour
@@ -89,7 +91,7 @@ func (m *Monitor) pollOnce() {
 	if err := m.st.AddPoll(ts, len(offers), msg); err != nil {
 		log.Printf("记录抓取失败: %v", err)
 	}
-	if err := CheckFavorites(m.st, m.cl, m.disk); err != nil {
+	if err := m.checkFavs(); err != nil {
 		log.Printf("检查收藏机器失败: %v", err)
 	}
 }

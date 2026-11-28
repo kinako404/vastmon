@@ -649,3 +649,4 @@ span.rw-star { cursor: help; }
 .rw-c.none { background: none; outline: 1px dashed var(--border); outline-offset: -1px; }
 .rw-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
 .rw-legend .rw-c { width: 14px; }
+.wait-on { color: var(--warn); font-weight: 600; }

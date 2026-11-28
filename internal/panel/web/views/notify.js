@@ -9,7 +9,7 @@ import { fmtTime, fmtAgo } from '../lib/format.js';
 // browser even when no panel tab is open.
 
 const KIND = {
-  instance: '实例', 'instance-bad': '实例异常', download: '下载器', balance: '余额', spend: '今日花费', script: '开机脚本', daily: '每日消费', test: '测试',
+  instance: '实例', 'instance-bad': '实例异常', download: '下载器', balance: '余额', spend: '今日花费', script: '开机脚本', daily: '每日消费', wait: '等卡', test: '测试',
 };
 
 function b64uToBytes(s) {

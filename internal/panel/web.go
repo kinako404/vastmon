@@ -94,6 +94,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/favorites", s.auth.require(s.addFavorite))
 	mux.HandleFunc("POST /api/favorites/check", s.auth.require(s.checkFavorites))
 	mux.HandleFunc("PUT /api/favorites/{mid}/note", s.auth.require(s.favoriteNote))
+	mux.HandleFunc("PUT /api/favorites/{mid}/wait", s.auth.require(s.favoriteWait))
 	mux.HandleFunc("DELETE /api/favorites/{mid}", s.auth.require(s.removeFavorite))
 	mux.HandleFunc("GET /api/blacklist", s.blacklist)
 	mux.HandleFunc("GET /api/rentwatch", s.rentWatches)

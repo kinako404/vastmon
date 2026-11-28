@@ -111,7 +111,12 @@ func (s *Server) writeMarks(w http.ResponseWriter) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"favorites": favs, "blacklist": black, "interval_sec": int(s.mon.interval.Seconds())})
+	var subs int
+	if err := s.st.db.QueryRow(`SELECT COUNT(*) FROM push_subs`).Scan(&subs); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"favorites": favs, "blacklist": black, "interval_sec": int(s.mon.interval.Seconds()), "push_subs": subs})
 }
 
 func (s *Server) blacklist(w http.ResponseWriter, r *http.Request) {
