@@ -12,15 +12,15 @@ import (
 )
 
 // 收藏的机器：开过机、觉得好用的机器记下来，监控每轮顺带查一次它们现在能不能租。
-// 勾了“等卡”的收藏，从租不了变成能租时推一条浏览器通知。
+// 等卡模式（收藏页一个总开关）开着时，任何一台收藏从租不了变成能租就推一条浏览器通知；
+// 推送后 10 分钟内自己在收藏的机器上开了机，就当等到了，自动关掉等卡模式。
 
 const favoritesSchema = `
 CREATE TABLE IF NOT EXISTS favorites (
 	machine_id INTEGER PRIMARY KEY, num_gpus INTEGER, gpu_name TEXT, geo TEXT, cpu_name TEXT,
 	note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', created INTEGER,
 	checked_at INTEGER NOT NULL DEFAULT 0, last_avail_at INTEGER NOT NULL DEFAULT 0,
-	offer TEXT NOT NULL DEFAULT '', check_err TEXT NOT NULL DEFAULT '',
-	wait INTEGER NOT NULL DEFAULT 0
+	offer TEXT NOT NULL DEFAULT '', check_err TEXT NOT NULL DEFAULT ''
 );
 `
 
@@ -36,14 +36,13 @@ type Favorite struct {
 	CheckedAt   int64  `json:"checked_at"`
 	LastAvailAt int64  `json:"last_avail_at"`
 	CheckErr    string `json:"check_err"`
-	Wait        bool   `json:"wait"` // 等卡：空出来就推通知
 	// Offer 是最近一次检查时最便宜的可租报价；nil 表示当时租不了。
 	Offer *Offer `json:"offer"`
 }
 
 func (s *Store) Favorites() ([]Favorite, error) {
 	rs, err := s.db.Query(`SELECT machine_id, num_gpus, gpu_name, geo, cpu_name, note, source, created,
-		checked_at, last_avail_at, offer, check_err, wait FROM favorites ORDER BY created DESC`)
+		checked_at, last_avail_at, offer, check_err FROM favorites ORDER BY created DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +52,7 @@ func (s *Store) Favorites() ([]Favorite, error) {
 		var f Favorite
 		var offer string
 		if err := rs.Scan(&f.MachineID, &f.NumGPUs, &f.GPUName, &f.Geo, &f.CPUName, &f.Note, &f.Source, &f.Created,
-			&f.CheckedAt, &f.LastAvailAt, &offer, &f.CheckErr, &f.Wait); err != nil {
+			&f.CheckedAt, &f.LastAvailAt, &offer, &f.CheckErr); err != nil {
 			return nil, err
 		}
 		if offer != "" {
@@ -133,7 +132,7 @@ func (s *Store) FavoriteMarks() ([]FavoriteMark, error) {
 var favCheckMu sync.Mutex
 
 // CheckFavorites 一次查完所有收藏机器眼下的报价，把结果写回表里；
-// 返回勾了等卡、这次从租不了变成能租的收藏（Offer 是现在最便宜的报价）。
+// 返回这次从租不了变成能租的收藏（Offer 是现在最便宜的报价）。
 func CheckFavorites(st *Store, cl *Client, disk float64) ([]Favorite, error) {
 	favCheckMu.Lock()
 	defer favCheckMu.Unlock()
@@ -202,7 +201,7 @@ func CheckFavorites(st *Store, cl *Client, disk float64) ([]Favorite, error) {
 			now, now, raw, o.GPUName, o.Geo, o.CPUName, f.MachineID); err != nil {
 			return nil, err
 		}
-		if f.Wait && f.Offer == nil {
+		if f.Offer == nil {
 			f.Offer = &o
 			freed = append(freed, f)
 		}
@@ -213,13 +212,69 @@ func CheckFavorites(st *Store, cl *Client, disk float64) ([]Favorite, error) {
 	return freed, nil
 }
 
-func (s *Store) SetFavoriteWait(machineID int64, wait bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE favorites SET wait = ? WHERE machine_id = ?`, wait, machineID)
-	if err != nil {
-		return false, err
+// waitAutoOff 是推送后多久内在收藏的机器上开机算“等到了”。
+const waitAutoOff = 10 * 60
+
+// waitMode 存在 settings 的 wait_mode 里。
+type waitMode struct {
+	On         bool   `json:"on"`
+	Since      int64  `json:"since"`       // 这次打开的时间
+	NotifiedAt int64  `json:"notified_at"` // 最近一次推送等卡通知的时间
+	OffAt      int64  `json:"off_at"`      // 上次自动关闭的时间
+	OffReason  string `json:"off_reason"`
+}
+
+var waitMu sync.Mutex
+
+func (s *Server) waitMode() waitMode {
+	var m waitMode
+	if _, err := s.st.Get("wait_mode", &m); err != nil {
+		log.Printf("读取等卡模式失败: %v", err)
 	}
-	n, err := res.RowsAffected()
-	return n > 0, err
+	return m
+}
+
+func (s *Server) updateWait(fn func(*waitMode) bool) (waitMode, error) {
+	waitMu.Lock()
+	defer waitMu.Unlock()
+	m := s.waitMode()
+	if !fn(&m) {
+		return m, nil
+	}
+	return m, s.st.Set("wait_mode", m)
+}
+
+// rentedFavorite 在自己在机器 machineID 上开了机时调用，开机时间在 [from, to] 之间
+// （确切知道时两个一样）：等卡模式开着、这是收藏的机器、开机在推送后 10 分钟内，
+// 就自动关掉等卡模式。
+func (s *Server) rentedFavorite(machineID, instanceID, from, to int64) {
+	var fav bool
+	if err := s.st.db.QueryRow(`SELECT COUNT(*) > 0 FROM favorites WHERE machine_id = ?`, machineID).Scan(&fav); err != nil || !fav {
+		return
+	}
+	off := false
+	m, err := s.updateWait(func(m *waitMode) bool {
+		if !m.On || m.NotifiedAt == 0 || to < m.NotifiedAt || from > m.NotifiedAt+waitAutoOff {
+			return false
+		}
+		m.On, m.OffAt, off = false, time.Now().Unix(), true
+		m.OffReason = fmt.Sprintf("推送后约 %s在收藏的机器 %d 上开了机（实例 %d）", fmtMinutes(max(from, m.NotifiedAt)-m.NotifiedAt), machineID, instanceID)
+		return true
+	})
+	if err != nil {
+		log.Printf("关闭等卡模式失败: %v", err)
+		return
+	}
+	if off {
+		log.Printf("等卡模式已自动关闭：%s", m.OffReason)
+	}
+}
+
+func fmtMinutes(sec int64) string {
+	if sec < 60 {
+		return fmt.Sprintf("%d 秒", max(sec, 0))
+	}
+	return fmt.Sprintf("%d 分钟", sec/60)
 }
 
 // notifyFreed 给等到的卡推一条通知（同一轮空出好几台就合在一条里），点开到收藏页。
@@ -242,10 +297,24 @@ func (s *Server) notifyFreed(freed []Favorite) {
 	s.notify("wait", title, strings.Join(lines, "\n"), "#/favorites")
 }
 
-// runFavoriteCheck 检查收藏并推等卡通知；监控每轮和收藏页的操作都走这里。
+// runFavoriteCheck 检查收藏，等卡模式开着就推通知；监控每轮和收藏页的操作都走这里。
 func (s *Server) runFavoriteCheck() error {
 	freed, err := CheckFavorites(s.st, s.cl, s.mon.disk)
-	s.notifyFreed(freed)
+	if len(freed) > 0 {
+		m, e := s.updateWait(func(m *waitMode) bool {
+			if !m.On {
+				return false
+			}
+			m.NotifiedAt = time.Now().Unix()
+			return true
+		})
+		if e != nil {
+			log.Printf("记录等卡通知失败: %v", e)
+		}
+		if m.On {
+			s.notifyFreed(freed)
+		}
+	}
 	return err
 }
 
@@ -334,23 +403,23 @@ func (s *Server) favoriteNote(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) favoriteWait(w http.ResponseWriter, r *http.Request) {
-	id, ok := favoriteID(w, r)
-	if !ok {
-		return
-	}
 	var body struct {
-		Wait bool `json:"wait"`
+		On bool `json:"on"`
 	}
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	found, err := s.st.SetFavoriteWait(id, body.Wait)
-	if err != nil {
+	if _, err := s.updateWait(func(m *waitMode) bool {
+		if m.On == body.On {
+			return false
+		}
+		m.On = body.On
+		if body.On {
+			m.Since, m.NotifiedAt = time.Now().Unix(), 0
+		}
+		return true
+	}); err != nil {
 		s.fail(w, err)
-		return
-	}
-	if !found {
-		writeError(w, http.StatusNotFound, "NOT_FOUND", "没有收藏这台机器")
 		return
 	}
 	s.writeMarks(w)

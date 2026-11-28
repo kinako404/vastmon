@@ -72,10 +72,10 @@ export async function favoritesView(ctx) {
     input.focus();
   }
 
-  async function setWait(f, box) {
+  async function setWait(box) {
     box.disabled = true;
     try {
-      data = await put(`favorites/${f.machine_id}/wait`, { wait: box.checked });
+      data = await put('favorites/wait', { on: box.checked });
       mount(message);
       render();
     } catch (err) {
@@ -85,12 +85,25 @@ export async function favoritesView(ctx) {
     }
   }
 
-  function waitCell(f, logged) {
-    const tip = '等卡：这台从租不了变成能租时推一条浏览器通知（每次监控检查都会看，空出来一次推一次）';
-    if (!logged) return f.wait ? h('span', { class: 'badge warn', title: tip }, '等卡中') : null;
-    const box = h('input', { type: 'checkbox', checked: f.wait });
-    box.addEventListener('change', () => setWait(f, box));
-    return h('label', { class: f.wait ? 'field inline wait-on' : 'field inline', title: tip }, box, f.wait ? '等卡中' : '等卡');
+  function waitBar(favs, logged) {
+    const w = data.wait || {};
+    const tip = '等卡模式：任何一台收藏的机器从租不了变成能开机，就推一条浏览器通知；推送后 10 分钟内你在收藏的机器上开了机，就自动关闭';
+    const box = h('input', { type: 'checkbox', checked: Boolean(w.on), disabled: !logged || (!w.on && !favs.length) });
+    box.addEventListener('change', () => setWait(box));
+    let info;
+    if (w.on) {
+      info = [`开启于 ${fmtAgo(w.since)}`, w.notified_at ? `，上次推送 ${fmtAgo(w.notified_at)}` : '，还没推送过',
+        '。任何一台收藏空出来就推通知，推送后 10 分钟内在收藏的机器上开机会自动关闭。'];
+    } else if (w.off_at) {
+      info = `已在 ${fmtTime(w.off_at).slice(5, 16)}（${fmtAgo(w.off_at)}）自动关闭：${w.off_reason}。`;
+    } else {
+      info = favs.length ? '打开后，任何一台收藏的机器空出来就推通知。' : '先收藏机器才能等卡。';
+    }
+    return h('div', { class: w.on ? 'wait-bar on' : 'wait-bar', title: tip },
+      h('label', { class: 'field inline' }, box, h('span', { class: 'strong' }, w.on ? '等卡模式：开' : '等卡模式：关')),
+      h('span', { class: 'hint' }, info),
+      w.on && !data.push_subs ? h('span', { class: 'cost-bad' }, ' 还没有绑定接收通知的浏览器，空出来也收不到，到 ',
+        h('a', { href: '#/settings' }, '设置 → 浏览器通知'), ' 里绑定。') : null);
   }
 
   async function remove(f, btn) {
@@ -106,7 +119,7 @@ export async function favoritesView(ctx) {
   }
 
   function render() {
-    const favs = [...data.favorites].sort((a, b) => Boolean(b.offer) - Boolean(a.offer) || b.wait - a.wait || b.created - a.created);
+    const favs = [...data.favorites].sort((a, b) => Boolean(b.offer) - Boolean(a.offer) || b.created - a.created);
     const checked = Math.max(0, ...favs.map((f) => f.checked_at || 0));
     const avail = favs.filter((f) => f.offer).length;
     mount(status, favs.length
@@ -115,11 +128,9 @@ export async function favoritesView(ctx) {
     const logged = currentSession().logged_in;
     checkBtn.hidden = !logged || !favs.length;
     const errs = [...new Set(favs.map((f) => f.check_err).filter(Boolean))];
-    const waiting = favs.filter((f) => f.wait).length;
     mount(box,
       errs.length ? errorBox({ message: '上次检查出错：' + errs[0] }) : null,
-      waiting && !data.push_subs ? h('div', { class: 'error' }, `有 ${waiting} 台在等卡，但还没有绑定接收通知的浏览器，空出来也收不到。到 `,
-        h('a', { href: '#/settings' }, '设置 → 浏览器通知'), ' 里绑定。') : null,
+      waitBar(favs, logged),
       h('section', { class: 'card' }, favs.length ? table([
         {
           title: '机器',
@@ -129,7 +140,6 @@ export async function favoritesView(ctx) {
         },
         { title: 'GPU', class: 'nowrap', cell: (f) => `${f.num_gpus}× ${f.gpu_name || '—'}` },
         { title: '状态', cell: statusCell },
-        { title: '等卡', class: 'nowrap', cell: (f) => waitCell(f, logged) },
         { title: 'CPU · 配置', cell: specCell },
         { title: '位置', class: 'nowrap', cell: (f) => h('span', { title: f.geolocation || '' }, fmtGeo(f.geolocation)) },
         { title: '收藏原因', cell: (f) => f.note || h('span', { class: 'muted' }, '没写') },

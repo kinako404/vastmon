@@ -157,6 +157,7 @@ func (s *Server) rent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("已开机 实例 %d 机器 %d 报价 %d $%.3f/h 模板 %s 磁盘 %.0fGB", id, req.MachineID, o.ID, o.Dph, name, req.Disk)
+	s.rentedFavorite(req.MachineID, id, rec.TS, rec.TS)
 	noTmux := req.NoTmux == nil || *req.NoTmux
 	if noTmux {
 		if err := s.st.AddSetup(id, true); err != nil {

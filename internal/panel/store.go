@@ -129,15 +129,6 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
-	var hasWait bool
-	if err := db.QueryRow(`SELECT COUNT(*) > 0 FROM pragma_table_info('favorites') WHERE name = 'wait'`).Scan(&hasWait); err != nil {
-		return err
-	}
-	if !hasWait {
-		if _, err := db.Exec(`ALTER TABLE favorites ADD COLUMN wait INTEGER NOT NULL DEFAULT 0`); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

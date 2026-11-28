@@ -116,7 +116,7 @@ func (s *Server) writeMarks(w http.ResponseWriter) {
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"favorites": favs, "blacklist": black, "interval_sec": int(s.mon.interval.Seconds()), "push_subs": subs})
+	writeJSON(w, map[string]any{"favorites": favs, "blacklist": black, "interval_sec": int(s.mon.interval.Seconds()), "push_subs": subs, "wait": s.waitMode()})
 }
 
 func (s *Server) blacklist(w http.ResponseWriter, r *http.Request) {

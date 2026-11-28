@@ -305,6 +305,21 @@ func (s *Server) notifyCheck() {
 	for _, x := range ins {
 		cur[int64(num(x["id"]))] = instSnap{status: str(x["actual_status"]), name: instName(x)}
 	}
+	if ns.seeded {
+		// 在 vast 网页上开的机也算：新出现的实例在收藏的机器上，就交给等卡模式判断。
+		for _, x := range ins {
+			id := int64(num(x["id"]))
+			if _, had := ns.inst[id]; had {
+				continue
+			}
+			from, to := int64(num(x["start_date"])), int64(num(x["start_date"]))
+			if from <= 0 || from > now.Unix() {
+				// 没给开机时间：只知道是上次检查到现在之间开的
+				from, to = now.Add(-2*notifyEvery).Unix(), now.Unix()
+			}
+			go s.rentedFavorite(int64(num(x["machine_id"])), id, from, to)
+		}
+	}
 	if ns.seeded && c.Instance {
 		for id, x := range cur {
 			prev, had := ns.inst[id]
